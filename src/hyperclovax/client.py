@@ -2,7 +2,7 @@
 
 import os
 import json
-from typing import Optional, List, Dict, Any, Union, Generator, AsyncGenerator
+from typing import Optional, List, Dict, Any, Union, Generator, AsyncGenerator, Tuple
 import httpx
 from httpx import Response
 import asyncio
@@ -623,6 +623,190 @@ class HyperClovaX:
         
         response = self.chat_completion(model=model, messages=messages)
         return response.message.content
+
+    # Async convenience methods
+    async def asimple_chat(
+        self,
+        prompt: str,
+        model: Union[str, Model] = Model.HCX_005,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
+        stream: bool = False
+    ) -> Union[str, AsyncGenerator]:
+        """
+        Async version of simple_chat.
+        
+        Send a simple message and get a response asynchronously.
+        
+        Args:
+            prompt: The message to send
+            model: Model to use (default: HCX-005)
+            temperature: Response randomness (0.0-1.0)
+            max_tokens: Max tokens for HCX-005/DASH-002
+            max_completion_tokens: Max tokens for HCX-007
+            stream: Whether to stream the response
+            
+        Returns:
+            str: The assistant's response (if stream=False)
+            AsyncGenerator: Async generator yielding chunks (if stream=True)
+        """
+        messages = [Message(role="user", content=prompt)]
+        
+        response = await self.achat_completion(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens,
+            stream=stream
+        )
+        
+        if stream:
+            return response
+        
+        return response.message.content
+    
+    async def aask_with_context(
+        self,
+        question: str,
+        context: str,
+        model: Union[str, Model] = Model.HCX_005,
+        system_prompt: Optional[str] = None,
+        temperature: float = 0.3,
+        max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None
+    ) -> str:
+        """
+        Async version of ask_with_context.
+        
+        Ask a question with provided context asynchronously.
+        
+        Args:
+            question: The question to ask
+            context: The context to reference
+            model: Model to use
+            system_prompt: Optional system message
+            temperature: Response randomness
+            max_tokens: Max tokens for HCX-005/DASH-002
+            max_completion_tokens: Max tokens for HCX-007
+            
+        Returns:
+            str: The assistant's response
+        """
+        messages = []
+        
+        if system_prompt:
+            messages.append(Message(role="system", content=system_prompt))
+        
+        user_content = f"Context:\n{context}\n\nQuestion: {question}"
+        messages.append(Message(role="user", content=user_content))
+        
+        response = await self.achat_completion(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens
+        )
+        
+        return response.message.content
+    
+    async def acontinue_conversation(
+        self,
+        messages: List[Union[Message, Dict[str, Any]]],
+        new_message: str,
+        model: Union[str, Model] = Model.HCX_005,
+        temperature: float = 0.7,
+        max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None
+    ) -> Tuple[str, List[Message]]:
+        """
+        Async version of continue_conversation.
+        
+        Continue an existing conversation asynchronously.
+        
+        Args:
+            messages: Previous conversation messages
+            new_message: New user message to add
+            model: Model to use
+            temperature: Response randomness
+            max_tokens: Max tokens for HCX-005/DASH-002
+            max_completion_tokens: Max tokens for HCX-007
+            
+        Returns:
+            tuple: (assistant_response, updated_messages)
+        """
+        # Convert dict messages to Message objects
+        processed_messages = []
+        for msg in messages:
+            if isinstance(msg, dict):
+                processed_messages.append(Message(**msg))
+            else:
+                processed_messages.append(msg)
+        
+        # Add new user message
+        updated_messages = processed_messages + [Message(role="user", content=new_message)]
+        
+        response = await self.achat_completion(
+            model=model,
+            messages=updated_messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            max_completion_tokens=max_completion_tokens
+        )
+        
+        # Add assistant response to messages
+        updated_messages.append(response.message)
+        
+        return response.message.content, updated_messages
+    
+    async def aanalyze_image_with_text(
+        self,
+        image_url: str,
+        prompt: str = "What's in this image?",
+        model: Union[str, Model] = Model.HCX_005,
+        temperature: float = 0.3,
+        max_tokens: int = 2000
+    ) -> str:
+        """
+        Async version of analyze_image_with_text.
+        
+        Analyze an image with text prompt asynchronously (HCX-005 only).
+        
+        Args:
+            image_url: URL of the image to analyze
+            prompt: Text prompt for analysis
+            model: Model to use (must support vision)
+            temperature: Response randomness
+            max_tokens: Maximum tokens to generate
+            
+        Returns:
+            str: The analysis result
+        """
+        if isinstance(model, str):
+            model = Model(model)
+        
+        if model != Model.HCX_005:
+            raise ModelNotSupportedError(
+                f"Model {model.value} does not support image analysis. Use HCX-005 instead."
+            )
+        
+        content = [
+            TextContent(type="text", text=prompt),
+            ImageContent(type="image_url", image_url=ImageUrl(url=image_url))
+        ]
+        
+        messages = [Message(role="user", content=content)]
+        
+        response = await self.achat_completion(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens
+        )
+        
+        return response.message.content
     
     def get_model_info(self, model_name: str) -> Dict[str, Any]:
         """
@@ -1094,6 +1278,25 @@ class HyperClovaX:
                 elif line.startswith(("id:", "event:")) or line == "":
                     continue
 
+    async def _astream_chat_completion(self, url: str, headers: dict, request_data: dict, timeout: float):
+        """Async streaming chat completion handler."""
+        async with self._async_client.stream("POST", url, json=request_data, headers=headers, timeout=timeout) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                # Handle Server-Sent Events format properly
+                if line.startswith("data:"):
+                    # Extract JSON data after "data:" prefix
+                    json_data = line[5:].strip()  # Remove "data:" prefix and whitespace
+                    if json_data:  # Skip empty data lines
+                        try:
+                            event_data = json.loads(json_data)
+                            yield event_data
+                        except json.JSONDecodeError:
+                            continue
+                # Skip other SSE metadata lines (id:, event:, empty lines)
+                elif line.startswith(("id:", "event:")) or line == "":
+                    continue
+
     def embedding(self, text: str) -> EmbeddingResponse:
         """
         Create a 1024-dimensional embedding vector for text.
@@ -1219,12 +1422,128 @@ class HyperClovaX:
         self,
         model: Union[str, Model],
         messages: List[Union[Message, Dict[str, Any]]],
-        **kwargs
+        temperature: Optional[float] = None,
+        top_p: Optional[float] = None,
+        top_k: Optional[int] = None,
+        max_tokens: Optional[int] = None,
+        max_completion_tokens: Optional[int] = None,
+        repetition_penalty: Optional[float] = None,
+        stop: Optional[List[str]] = None,
+        seed: Optional[int] = None,
+        thinking_effort: Optional[str] = None,
+        tools: Optional[List[Tool]] = None,
+        tool_choice: Optional[Union[str, Dict[str, Any]]] = None,
+        response_format: Optional[ResponseFormat] = None,
+        include_ai_filters: bool = False,
+        stream: bool = False
     ) -> Union[ChatCompletionResponse, AsyncGenerator]:
-        """Async version of chat_completion."""
-        # Similar implementation using async client
-        # (Implementation details similar to sync version)
-        pass
+        """
+        Async version of chat_completion.
+        
+        Create a chat completion with the HyperClovaX API asynchronously.
+        Supports all features of the synchronous version including basic chat,
+        function calling, thinking mode, structured output, image understanding, and streaming.
+        
+        See chat_completion() for detailed documentation of parameters and usage examples.
+        
+        Returns:
+            ChatCompletionResponse: Complete response object with message, usage, etc.
+            AsyncGenerator: If stream=True, yields response chunks as they arrive.
+        """
+        # Convert model string to enum
+        if isinstance(model, str):
+            model = Model(model)
+        
+        # Convert dict messages to Message objects
+        processed_messages = []
+        for msg in messages:
+            if isinstance(msg, dict):
+                processed_messages.append(Message(**msg))
+            else:
+                processed_messages.append(msg)
+        
+        # Build thinking config for HCX-007
+        thinking = None
+        if model == Model.HCX_007 and thinking_effort:
+            thinking = {"effort": thinking_effort}
+        
+        # Determine which token parameter to use
+        if model == Model.HCX_007:
+            if max_tokens is not None:
+                raise ValidationError("HCX-007 uses max_completion_tokens, not max_tokens")
+            token_param = "max_completion_tokens"
+            token_value = max_completion_tokens
+        else:
+            if max_completion_tokens is not None:
+                raise ValidationError(f"{model.value} uses max_tokens, not max_completion_tokens")
+            token_param = "max_tokens"
+            token_value = max_tokens
+        
+        # Create request
+        request_data = {
+            "messages": [msg.model_dump(by_alias=True, exclude_none=True) for msg in processed_messages],
+            "temperature": temperature or DEFAULT_TEMPERATURE,
+            "topP": top_p or DEFAULT_TOP_P,
+            "topK": top_k or DEFAULT_TOP_K,
+            token_param: token_value,
+            "repetitionPenalty": repetition_penalty or DEFAULT_REPETITION_PENALTY,
+        }
+        
+        # Add optional parameters
+        if stop:
+            request_data["stop"] = stop
+        if seed is not None:
+            request_data["seed"] = seed
+        if thinking:
+            request_data["thinking"] = thinking
+        if tools:
+            request_data["tools"] = [t.model_dump(by_alias=True) for t in tools]
+        if tool_choice:
+            request_data["toolChoice"] = tool_choice
+        if response_format:
+            request_data["responseFormat"] = self._serialize_response_format(response_format)
+        if include_ai_filters:
+            request_data["includeAiFilters"] = True
+        
+        # Create request object for validation
+        request = ChatCompletionRequest(
+            model=model.value,
+            **{k: v for k, v in request_data.items() if k != token_param},
+            **{token_param.replace("_", ""): token_value} if token_value else {}
+        )
+        
+        # Validate request
+        self._validate_request(model, request)
+        
+        # Apply rate limiting
+        if self.rate_limiter:
+            estimated_tokens = len(json.dumps(request_data)) // 4
+            if token_value:
+                estimated_tokens += token_value
+            self.rate_limiter.wait_if_needed(model.value, estimated_tokens)
+        
+        # Prepare URL and headers
+        url = f"{self.base_url}{CHAT_COMPLETIONS_ENDPOINT}/{model.value}"
+        headers = self._get_headers()
+        
+        if stream:
+            headers["Accept"] = "text/event-stream"
+            dynamic_timeout = self._get_dynamic_timeout(thinking_effort)
+            return self._astream_chat_completion(url, headers, request_data, dynamic_timeout)
+        
+        # Get dynamic timeout for this request
+        dynamic_timeout = self._get_dynamic_timeout(thinking_effort)
+        
+        # Make async request with dynamic timeout
+        response = await self._async_client.post(
+            url, 
+            json=request_data, 
+            headers=headers,
+            timeout=dynamic_timeout
+        )
+        result = self._process_response(response)
+        
+        return ChatCompletionResponse(**result)
 
     async def aembedding(self, text: str) -> EmbeddingResponse:
         """Async version of embedding."""

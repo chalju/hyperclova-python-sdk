@@ -64,6 +64,8 @@ print(response.message.content)
 
 ## Model Specifications
 
+**Important**: Model names must be used in uppercase (`"HCX-005"`, `"HCX-007"`, `"HCX-DASH-002"`)
+
 | Model            | Max Input | Max Output | Features                                      |
 | ---------------- | --------- | ---------- | --------------------------------------------- |
 | **HCX-007**      | 128,000   | 32,768     | Thinking, Structured Output, Function Calling |
